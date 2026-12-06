@@ -1,1 +1,0 @@
-# Cebimde-katar
