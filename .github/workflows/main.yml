@@ -103,19 +103,40 @@ jobs:
           if ls ../native/*.java >/dev/null 2>&1; then
             mkdir -p $D && cp ../native/*.java $D/ && HAS_NATIVE=1
           fi
-          # Ezan sesi (varsa)
-          if [ -f ../native/ezan.mp3 ]; then
-            mkdir -p android/app/src/main/res/raw && cp ../native/ezan.mp3 android/app/src/main/res/raw/ezan.mp3
-          fi
+          # Ezan sesi (varsa): kokte ezan.mp3 veya native/ezan.mp3
+          mkdir -p android/app/src/main/res/raw
+          if [ -f ../ezan.mp3 ]; then cp ../ezan.mp3 android/app/src/main/res/raw/ezan.mp3; elif [ -f ../native/ezan.mp3 ]; then cp ../native/ezan.mp3 android/app/src/main/res/raw/ezan.mp3; fi
+          # Yumusak bildirim sesi uret
+          cat > snd.py <<'PY'
+          import wave, struct, math, sys
+          R = 22050
+          D = 2.7
+          n = int(R * D)
+          buf = [0.0] * n
+          for t0, base in ((0.0, 660), (0.55, 880)):
+              for i in range(int(t0 * R), n):
+                  t = i / R - t0
+                  v = 0.0
+                  for m, a, dc in ((1, 0.5, 2.6), (1.5, 0.3, 3.4), (2, 0.15, 4.8)):
+                      v += a * math.sin(2 * math.pi * base * m * t) * math.exp(-dc * t)
+                  buf[i] += v * min(1.0, t * 80)
+          w = wave.open(sys.argv[1], 'wb')
+          w.setnchannels(1); w.setsampwidth(2); w.setframerate(R)
+          w.writeframes(b''.join(struct.pack('<h', int(max(-1, min(1, x * 0.8)) * 30000)) for x in buf))
+          w.close()
+          PY
+          python3 snd.py android/app/src/main/res/raw/bildirim.wav || echo "Bildirim sesi uretilemedi"
 
           npx cap sync android
 
-          sed -i 's#</manifest>#<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/></manifest>#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/></manifest>#' android/app/src/main/AndroidManifest.xml
           if [ "$HAS_NATIVE" = "1" ]; then
             sed -i 's#</application>#<service android:name=".VakitService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="prayer_times_countdown"/></service><receiver android:name=".BootReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>#' android/app/src/main/AndroidManifest.xml
           fi
 
-          sed -i 's/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName "1.0"/versionName "1.6.0"/' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName "1.0"/versionName "1.8.0"/' android/app/build.gradle
+          KS=$(ls ../*.keystore 2>/dev/null | head -1)
+          if [ -n "$KS" ]; then mkdir -p ~/.android && cp "$KS" ~/.android/debug.keystore && echo "Sabit imza anahtari kullanildi: $KS"; else echo "UYARI: .keystore dosyasi yok, her derleme farkli imzalanir"; fi
           cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -137,3 +158,4 @@ jobs:
             app/android/app/build/outputs/bundle/release/app-release.aab
             app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: ignore
+          
